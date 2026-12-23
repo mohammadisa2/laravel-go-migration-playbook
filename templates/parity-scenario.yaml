@@ -1,0 +1,61 @@
+# Parity scenario template
+# Location: parity/scenarios/<feature-slug>/PS-xxx-<slug>.yaml
+# The runner executes the same business situation against Laravel (legacy)
+# and Go (new), each on a freshly reset DB, then compares outcomes.
+
+id: PS-003
+title: Wrong password increments failure counter and returns auth error
+feature: auth-session
+rules: [BR-002, BR-005]
+quirks: []                      # e.g. [QUIRK-001] if this scenario pins a quirk
+
+clock: "2026-01-15T10:00:00Z"   # frozen time for both systems (if supported)
+
+given:
+  fixtures:
+    - fixtures/user_active.sql  # synthetic data only
+  session: anonymous            # anonymous | as_user:<id>
+
+when:
+  legacy:
+    method: POST
+    path: /login
+    csrf: true                  # runner fetches the form page first to get the token
+    form:
+      email: active@example.test
+      password: wrong-password
+  new:
+    method: POST
+    path: /api/v2/auth/login
+    json:
+      email: active@example.test
+      password: wrong-password
+
+then:
+  outcome:
+    # Normalized business outcome; each side declares how to recognize it.
+    expected: auth_failed
+    legacy:
+      status: 302
+      redirect_to: /login
+      session_errors:
+        email: "These credentials do not match our records."
+    new:
+      status: 401
+      json_path:
+        error.code: unauthenticated
+        error.message: "These credentials do not match our records."
+  db:
+    - name: failure counter incremented identically
+      query: "SELECT failed_attempts FROM users WHERE email = 'active@example.test'"
+      equals_between_systems: true
+      expected: [[1]]
+    - name: no session created
+      query: "SELECT COUNT(*) FROM sessions WHERE user_id = 1"
+      equals_between_systems: true
+  side_effects:
+    events: []                  # captured via test doubles where possible
+    mails: []
+  ignore_columns:               # normalized before cross-system comparison
+    - "*.updated_at"
+    - "*.remember_token"
